@@ -9,6 +9,8 @@ Releases are available on the [github repository](https://github.com/loco-3d/lin
 
 ## [Unreleased]
 
+- >=jazzy: read the reference interfaces from their exported handles
+
 ## [4.1.0] - 2026-10-30
 
 - add optional MPC command-delay compensation

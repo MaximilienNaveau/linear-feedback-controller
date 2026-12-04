@@ -325,6 +325,15 @@ bool LinearFeedbackControllerRos::update_parameters() {
 bool LinearFeedbackControllerRos::read_state_from_references() {
   const auto joint_nv = lfc_.get_robot_model()->get_joint_nv();
 
+#if CONTROLLER_INTERFACE_VERSION_AT_LEAST(4, 0, 0)  // jazzy version
+  // The exported handles own the values: snapshot them.
+  for (size_t i = 0; i < reference_interface_handles_.size(); ++i) {
+    reference_values_[i] =
+        reference_interface_handles_[i]->get_optional().value_or(
+            std::numeric_limits<double>::quiet_NaN());
+  }
+#endif
+
   if (lfc_.get_robot_model()->get_robot_has_free_flyer()) {
     constexpr Eigen::Index base_pose_size = 7;
     constexpr Eigen::Index base_twist_size = 6;

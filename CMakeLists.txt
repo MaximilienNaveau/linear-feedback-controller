@@ -171,7 +171,11 @@ if(BUILD_TESTING)
         find_package(GTest REQUIRED)
     endif()
 
-    set(TESTS_LIST test_linear_feedback_controller test_robot_model_builder)
+    set(TESTS_LIST
+        test_linear_feedback_controller
+        test_linear_feedback_controller_ros
+        test_robot_model_builder
+    )
 
     if(TARGET GTest::gmock)
         set(TESTS_LIST ${TESTS_LIST} test_lf_controller test_pd_controller)
@@ -188,6 +192,14 @@ if(BUILD_TESTING)
             target_link_libraries(${test_name} PRIVATE GTest::gmock)
         endif()
     endforeach()
+    # linear_feedback_controller_ros.hpp switches on the ROS distribution.
+    target_compile_definitions(
+        test_linear_feedback_controller_ros
+        PRIVATE
+            CONTROLLER_INTERFACE_MAJOR_VERSION=${controller_interface_VERSION_MAJOR}
+            CONTROLLER_INTERFACE_MINOR_VERSION=${controller_interface_VERSION_MINOR}
+            CONTROLLER_INTERFACE_PATCH_VERSION=${controller_interface_VERSION_PATCH}
+    )
 endif()
 
 #
