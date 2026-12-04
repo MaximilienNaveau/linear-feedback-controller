@@ -1,6 +1,7 @@
 #include "linear_feedback_controller/linear_feedback_controller_ros.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "controller_interface/helpers.hpp"
 #include "linear_feedback_controller_msgs/eigen_conversions.hpp"
@@ -231,25 +232,29 @@ return_type LinearFeedbackControllerRos::update_and_write_commands(
     first_time_update_and_write_commands_ = false;
   }
 
-  // publish the state.
-  linear_feedback_controller_msgs::sensorEigenToMsg(input_sensor_,
-                                                    input_sensor_msg_);
-  sensor_publisher_->publish(input_sensor_msg_);
-
   // Get the current time.
   TimePoint time_lfc = TimePoint(Duration(time.seconds()));
 
-  // Copy the last control received:
-  synched_input_control_msg_.mutex.lock();
-  input_control_msg_ = synched_input_control_msg_.msg;
-  synched_input_control_msg_.mutex.unlock();
-  if (input_control_msg_.initial_state.joint_state.name.size() != 0) {
-    linear_feedback_controller_msgs::controlMsgToEigen(input_control_msg_,
-                                                       input_control_);
-    // Delay compensation: slide the feedback reference across the MPC cycle
-    // (paper's x_tilde). No-op unless reference_interpolation and the control
-    // carries next_states.
-    interpolate_control_reference(time);
+  if (parameters_.chained_control) {
+    read_control_from_references();
+  } else {
+    // publish the state.
+    linear_feedback_controller_msgs::sensorEigenToMsg(input_sensor_,
+                                                      input_sensor_msg_);
+    sensor_publisher_->publish(input_sensor_msg_);
+
+    // Copy the last control received:
+    synched_input_control_msg_.mutex.lock();
+    input_control_msg_ = synched_input_control_msg_.msg;
+    synched_input_control_msg_.mutex.unlock();
+    if (input_control_msg_.initial_state.joint_state.name.size() != 0) {
+      linear_feedback_controller_msgs::controlMsgToEigen(input_control_msg_,
+                                                         input_control_);
+      // Delay compensation: slide the feedback reference across the MPC cycle
+      // (paper's x_tilde). No-op unless reference_interpolation and the
+      // control carries next_states.
+      interpolate_control_reference(time);
+    }
   }
   // Copy the output of the control in order to log it.
   output_joint_effort_ =
@@ -344,7 +349,8 @@ bool LinearFeedbackControllerRos::read_state_from_references() {
     const Eigen::Index offset_base_twist = offset_joint_pos + joint_nv;
     const Eigen::Index offset_joint_vel = offset_base_twist + base_twist_size;
     const Eigen::Index offset_joint_eff = offset_joint_vel + joint_nv;
-    const Eigen::Index expected_size = offset_joint_eff + joint_nv;
+    const Eigen::Index expected_size =
+        offset_joint_eff + joint_nv + control_reference_size_;
 
 #if CONTROLLER_INTERFACE_VERSION_AT_LEAST(4, 0, 0)  // jazzy version
     if (reference_values_.size() != static_cast<size_t>(expected_size)) {
@@ -395,7 +401,8 @@ bool LinearFeedbackControllerRos::read_state_from_references() {
     const Eigen::Index offset_joint_pos = 0;
     const Eigen::Index offset_joint_vel = offset_joint_pos + joint_nv;
     const Eigen::Index offset_joint_eff = offset_joint_vel + joint_nv;
-    const Eigen::Index expected_size = offset_joint_eff + joint_nv;
+    const Eigen::Index expected_size =
+        offset_joint_eff + joint_nv + control_reference_size_;
 
 #if CONTROLLER_INTERFACE_VERSION_AT_LEAST(4, 0, 0)  // jazzy version
     if (reference_values_.size() != static_cast<size_t>(expected_size)) {
@@ -699,6 +706,28 @@ bool LinearFeedbackControllerRos::setup_reference_interface() {
                       joint + "/" + HW_IF_EFFORT;
     reference_interface_names_.emplace_back(name);
   }
+  // The control, in the layout documented with the chained_control parameter.
+  const size_t state_size = reference_interface_names_.size();
+  if (parameters_.chained_control) {
+    const auto& model = *lfc_.get_robot_model();
+    for (const auto& joint : model.get_moving_joint_names()) {
+      reference_interface_names_.push_back("control/feedforward/" + joint);
+    }
+    for (int row = 0; row < model.get_joint_nv(); ++row) {
+      for (int col = 0; col < 2 * model.get_nv(); ++col) {
+        reference_interface_names_.push_back("control/feedback_gain/" +
+                                             std::to_string(row) + "/" +
+                                             std::to_string(col));
+      }
+    }
+    for (size_t i = 0; i < state_size; ++i) {
+      reference_interface_names_.push_back("control/initial_state/" +
+                                           reference_interface_names_[i]);
+    }
+    reference_interface_names_.push_back("control/stamp");
+  }
+  control_reference_size_ =
+      static_cast<Eigen::Index>(reference_interface_names_.size() - state_size);
 #if CONTROLLER_INTERFACE_VERSION_AT_LEAST(4, 0, 0)  // jazzy version
   reference_values_.resize(reference_interface_names_.size(),
                            std::numeric_limits<double>::quiet_NaN());
@@ -767,11 +796,13 @@ bool LinearFeedbackControllerRos::allocate_memory() {
   qos.best_effort();
   using namespace std::placeholders;
 
-  sensor_publisher_ = get_node()->create_publisher<SensorMsg>("sensor", qos);
-  control_subscriber_ = get_node()->create_subscription<ControlMsg>(
-      "control", qos,
-      std::bind(&LinearFeedbackControllerRos::control_subscription_callback,
-                this, _1));
+  if (!parameters_.chained_control) {
+    sensor_publisher_ = get_node()->create_publisher<SensorMsg>("sensor", qos);
+    control_subscriber_ = get_node()->create_subscription<ControlMsg>(
+        "control", qos,
+        std::bind(&LinearFeedbackControllerRos::control_subscription_callback,
+                  this, _1));
+  }
 
   if (parameters_.debug_publish) {
     debug_publisher_ =
@@ -815,6 +846,47 @@ void LinearFeedbackControllerRos::control_subscription_callback(
   synched_input_control_msg_.mutex.lock();
   synched_input_control_msg_.msg = msg;
   synched_input_control_msg_.mutex.unlock();
+}
+
+void LinearFeedbackControllerRos::read_control_from_references() {
+#if CONTROLLER_INTERFACE_VERSION_AT_LEAST(4, 0, 0)  // jazzy version
+  const std::vector<double>& refs = reference_values_;
+#else  // humble version
+  const std::vector<double>& refs = reference_interfaces_;
+#endif
+  // No control until the upstream controller writes control/stamp.
+  if (std::isnan(refs.back())) return;
+
+  const auto& model = *lfc_.get_robot_model();
+  const Eigen::Index joint_nv = model.get_joint_nv();
+  const Eigen::Index state_size =
+      (static_cast<Eigen::Index>(refs.size()) - control_reference_size_);
+  using RowMajorMatrix =
+      Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+
+  // Sizes are fixed by allocate_memory: these copies do not allocate.
+  Eigen::Index k = state_size;
+  input_control_.feedforward = Eigen::VectorXd::Map(&refs[k], joint_nv);
+  k += joint_nv;
+  input_control_.feedback_gain =
+      RowMajorMatrix::Map(&refs[k], joint_nv, 2 * model.get_nv());
+  k += input_control_.feedback_gain.size();
+
+  // The initial state, in the state reference layout.
+  auto& x0 = input_control_.initial_state;
+  if (model.get_robot_has_free_flyer()) {
+    x0.base_pose = Eigen::VectorXd::Map(&refs[k], x0.base_pose.size());
+    k += x0.base_pose.size();
+  }
+  x0.joint_state.position = Eigen::VectorXd::Map(&refs[k], joint_nv);
+  k += joint_nv;
+  if (model.get_robot_has_free_flyer()) {
+    x0.base_twist = Eigen::VectorXd::Map(&refs[k], x0.base_twist.size());
+    k += x0.base_twist.size();
+  }
+  x0.joint_state.velocity = Eigen::VectorXd::Map(&refs[k], joint_nv);
+  k += joint_nv;
+  x0.joint_state.effort = Eigen::VectorXd::Map(&refs[k], joint_nv);
 }
 
 void LinearFeedbackControllerRos::interpolate_control_reference(

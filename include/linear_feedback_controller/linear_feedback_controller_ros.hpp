@@ -148,6 +148,9 @@ class LINEAR_FEEDBACK_CONTROLLER_PUBLIC LinearFeedbackControllerRos
 
   // Run methods
   bool read_state_from_references();
+  /// @brief With chained_control, fill input_control_ from the control
+  /// references once control/stamp is set. Real-time safe.
+  void read_control_from_references();
 
   // Allow an update of the parameters dynamically.
   bool update_parameters();
@@ -195,6 +198,8 @@ class LINEAR_FEEDBACK_CONTROLLER_PUBLIC LinearFeedbackControllerRos
 
   // Reference interfaces.
   std::vector<std::string> reference_interface_names_;
+  /// Number of control references after the state ones (chained_control).
+  Eigen::Index control_reference_size_ = 0;
 #if CONTROLLER_INTERFACE_VERSION_AT_LEAST(4, 0, 0)  // jazzy version
   /// Handles exported to the preceding controller.
   std::vector<hardware_interface::CommandInterface::SharedPtr>

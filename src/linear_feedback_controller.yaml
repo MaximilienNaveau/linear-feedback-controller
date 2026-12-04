@@ -71,3 +71,9 @@ linear_feedback_controller:
     default_value: false,
     description: "Publish a std_msgs/Float64MultiArray on the `lfc_debug` topic every control cycle with [alpha, q_ref, v_ref, u_ff, u_fb_raw, u_fb, u_cmd] (layout.dim labels the blocks). Realtime-safe (try-lock RealtimePublisher). For offline analysis of the delay-compensation interpolation / low-pass; leave off in production.",
   }
+  chained_control: {
+    type: bool,
+    default_value: false,
+    read_only: true,
+    description: "Take the control from reference interfaces written by a chained upstream controller instead of the `control` topic; neither `control` is subscribed nor `sensor` published. After the state references, LFC then exports, in this order: `control/feedforward/<joint>` (one per moving joint), `control/feedback_gain/<row>/<col>` (row-major, joint_nv rows by 2 * nv columns, nv counting the free flyer's 6 if any, multiplying the tangent state error [q_ref - q; v_ref - v]), `control/initial_state/<state reference name>` (one per state reference, same order and layout), and `control/stamp`. The control is read when control/stamp is not NaN (NaN until the upstream controller writes it); until then LFC keeps its PD controller. reference_interpolation does not apply in this mode.",
+  }

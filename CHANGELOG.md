@@ -9,6 +9,7 @@ Releases are available on the [github repository](https://github.com/loco-3d/lin
 
 ## [Unreleased]
 
+- add `chained_control`: the control from reference interfaces written by a chained upstream controller
 - >=jazzy: read the reference interfaces from their exported handles
 
 ## [4.1.0] - 2026-10-30
