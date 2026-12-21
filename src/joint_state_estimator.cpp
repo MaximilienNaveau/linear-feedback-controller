@@ -39,9 +39,10 @@ JointStateEstimator::state_interface_configuration() const {
 controller_interface::CallbackReturn JointStateEstimator::on_configure(
     const rclcpp_lifecycle::State& /*previous_state*/) {
   params_ = param_listener_->get_params();
-  // Pre-reserve command/state interfaces.
-  state_interfaces_.reserve(params_.state_interfaces.size());
-  command_interfaces_.reserve(params_.command_interfaces.size());
+  // Pre-reserve the ordered interfaces: get_ordered_interfaces (rolling)
+  // refuses to allocate them in on_activate.
+  state_ordered_interfaces_.reserve(params_.state_interfaces.size());
+  command_ordered_interfaces_.reserve(params_.command_interfaces.size());
   RCLCPP_INFO(this->get_node()->get_logger(), "configure successful");
 
   return controller_interface::CallbackReturn::SUCCESS;

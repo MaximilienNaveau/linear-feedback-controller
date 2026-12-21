@@ -56,8 +56,9 @@ controller_interface::CallbackReturn PassthroughController::on_configure(
   reference_interface_names_ = params_.reference_interfaces;
   command_interface_names_ = params_.command_interfaces;
 
-  // pre-reserve command interfaces
-  command_interfaces_.reserve(command_interface_names_.size());
+  // pre-reserve the ordered command interfaces: get_ordered_interfaces
+  // (rolling) refuses to allocate them in on_activate.
+  ordered_command_interfaces_.reserve(command_interface_names_.size());
 
   RCLCPP_INFO(this->get_node()->get_logger(), "configure successful");
 
